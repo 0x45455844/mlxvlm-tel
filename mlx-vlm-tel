@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""mlx-vlm-tel — live telemetry for an mlx-vlm server.
+
+Polls /health, /v1/models and /metrics and renders a compact dashboard:
+  - which model the port answers with, and whether it matches the lock
+  - the engine's effective context limit (the answer to pi's 128K default)
+  - the summary counters and the latest request's tok/s from /metrics
+
+Usage:
+  mlx-vlm-tel               live dashboard, refresh every 1.0s (Ctrl+C quits)
+  mlx-vlm-tel --once        single snapshot, then exit
+  mlx-vlm-tel --interval 5  slower refresh
+  mlx-vlm-tel --port 8300   (default: $PORT, then 8300)
+  mlx-vlm-tel --prometheus  print the raw /metrics body once and exit
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mlx_vlm_lib as lib
+
+
+def get_json(url: str, key: str, timeout: float):
+    headers = {"Authorization": "Bearer " + key} if key else {}
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read())
+
+
+def gb(n) -> str:
+    if not isinstance(n, (int, float)):
+        return "?"
+    return f"{n:.2f} G"
+
+
+def fmt(value, fmt_s: str) -> str:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return fmt_s.format(value)
+    return "?"
+
+
+def render(health: dict, metrics: dict, lock: str, host: str, port: int) -> str:
+    server = metrics.get("server") if isinstance(metrics.get("server"), dict) else {}
+    model = health.get("loaded_model") or ""
+    ready = bool(health.get("model_ready"))
+    eff_ctx = health.get("effective_context_limit") or server.get("effective_context_limit")
+    native_ctx = health.get("loaded_context_size") or server.get("loaded_context_size")
+    apc = health.get("apc_enabled")
+
+    lines = []
+    status = "READY" if ready else "LOADING"
+    lines.append(f"== mlx-vlm · {status} · {host}:{port}")
+    lines.append(f"model    {model or '?'}")
+    if lock and model and lock != model:
+        lines.append(f"lock     {lock}  (MISMATCH — serving {model})")
+    lines.append(f"ready    {'yes' if ready else 'no'}   context  {fmt(eff_ctx, '{:.0f}')}"
+                 + (f"  (native {fmt(native_ctx, '{:.0f}')})" if native_ctx else "")
+                 + (f"   apc {'on' if apc else 'off'}"))
+    lines.append("")
+
+    latest = metrics.get("latest") if isinstance(metrics.get("latest"), dict) else {}
+    summary = metrics.get("summary") if isinstance(metrics.get("summary"), dict) else {}
+    if latest:
+        lines.append("latest request:")
+        lines.append(f"  decode tok/s   {fmt(latest.get('decode_tok_s'), '{:.1f}')}")
+        lines.append(f"  prefill tok/s  {fmt(latest.get('prefill_tok_s'), '{:.1f}')}")
+        lines.append(f"  prompt/total   {fmt(latest.get('prompt_tokens'), '{:.0f}')} / {fmt(latest.get('total_tokens'), '{:.0f}')}")
+        lines.append(f"  ttft           {fmt(latest.get('ttft_s'), '{:.2f} s')}")
+        lines.append(f"  peak mem       {fmt(latest.get('peak_memory_gb'), '{:.2f} G')}")
+        lines.append(f"  finish         {latest.get('finish_reason') or '?'}")
+    if summary:
+        lines.append("")
+        lines.append("summary:")
+        lines.append(f"  requests        {fmt(summary.get('requests_completed'), '{:.0f}')} completed / {fmt(summary.get('requests_started'), '{:.0f}')} started  (failed {fmt(summary.get('requests_failed'), '{:.0f}')})")
+        lines.append(f"  tokens          prompt {fmt(summary.get('prompt_tokens_total'), '{:.0f}')}   generated {fmt(summary.get('generated_tokens_total'), '{:.0f}')}")
+        lines.append(f"  avg decode tok/s   {fmt(summary.get('avg_decode_tok_s'), '{:.1f}')}")
+        lines.append(f"  in flight      {fmt(summary.get('in_flight'), '{:.0f}')}")
+    if not ready:
+        lines.append("")
+        lines.append("(engine not ready — waiting)")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="mlx-vlm telemetry dashboard.")
+    parser.add_argument("--port", type=int, default=None,
+                        help="server port (default: $PORT, then 8300)")
+    parser.add_argument("--host", default=None)
+    parser.add_argument("--once", action="store_true", help="print one snapshot and exit")
+    parser.add_argument("--interval", type=float, default=1.0,
+                        help="refresh seconds for the live view (default: 1.0)")
+    parser.add_argument("--prometheus", action="store_true",
+                        help="print the raw /metrics body once and exit")
+    args = parser.parse_args()
+
+    port = args.port or lib.port_of(os.environ.get("PORT") or os.environ.get("MLX_VLM_PORT"))
+    host = args.host or lib.host_of()
+
+    try:
+        key = lib.api_key(port, mint=False)
+    except KeyError:
+        key = ""
+    base = f"http://{host}:{port}"
+
+    if args.prometheus:
+        try:
+            sys.stdout.write(json.dumps(get_json(f"{base}/metrics", key, 5.0), indent=2) + "\n")
+            return 0
+        except Exception as error:
+            print(f"mlx-vlm-tel: {error}", file=sys.stderr)
+            return 1
+
+    STOP = {"stop": False}
+
+    def _stop(_s, _f):
+        STOP["stop"] = True
+
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+
+    failures = 0
+    while True:
+        try:
+            health = get_json(f"{base}/health", key, 5.0)
+            metrics = get_json(f"{base}/metrics", key, 5.0)
+            lock = lib.lock_model(port)
+            failures = 0
+            frame = time.strftime("%H:%M:%S")
+            body = render(health, metrics, lock, host, port)
+            if args.once:
+                print(body)
+                return 0
+            sys.stdout.write(f"\x1b[H\x1b[J{frame}  {host}:{port}\n{body}\n")
+            sys.stdout.flush()
+        except Exception as error:
+            failures += 1
+            if args.once or failures > 120:
+                print(f"mlx-vlm-tel: cannot reach {base}: {error}", file=sys.stderr)
+                return 1
+        if args.once:
+            break
+        for _ in range(int(args.interval * 10)):
+            if STOP["stop"]:
+                print()
+                return 0
+            time.sleep(0.1)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

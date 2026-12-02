@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""mlx-vlm-up — everyday launcher for the mlx-vlm server + pi.
+
+    mlx-vlm-up              verify the server is up, keep pi's models.json row
+                            pointed at what it serves, print the pi line, stop
+    mlx-vlm-up <anything>   with any argument ALSO exec pi, wired to this
+                            engine, with your arguments
+    -h / --help             usage summary and NOTHING else — no key, no
+                            models.json write, no server verb
+
+The pi provider entry is the repo's own sibling convention (like splash-up):
+one row, only its `id` is ever rewritten, sampling stays hand-authored, and the
+key is a REFERENCE — `!<repo>/mlx-vlm-ctl key --show <port>` — never a copy.
+
+Config by environment: MODEL, MODEL_DIR, PORT, HOST, MTP, DRAFT_BLOCK_SIZE,
+PI_PROVIDER_NAME, PI_CMD (tests), TUNE_FILE, MODEL_LIST.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from contextlib import suppress
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mlx_vlm_lib as lib
+
+REPO_DIR = Path(__file__).resolve().parent
+CTL = str(REPO_DIR / "mlx-vlm-ctl")
+PROVIDER_DEFAULT = "MlxVlm"
+
+
+def models_json_path() -> Path:
+    base = os.environ.get("PI_CODING_AGENT_DIR") or os.environ.get("PI_AGENT_DIR")
+    return (Path(base) if base else Path.home() / ".pi" / "agent") / "models.json"
+
+
+def local_port(url: str) -> bool:
+    from urllib.parse import urlparse
+    host = urlparse(str(url)).hostname or ""
+    return host.lower() in ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+
+
+def write_models_json(path: Path, model_id: str, port: int, key_reference: str,
+                     provider_name: str) -> list[str]:
+    """Bootstrap-only entry maintenance. NEVER touches samplingParams or an
+    existing apiKey. Only `id` is re-pointed when the served model changes."""
+    import fcntl
+
+    created = []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        config = json.loads(path.read_text()) if path.exists() else {}
+        providers = config.setdefault("providers", {})
+
+        provider = providers.get(provider_name)
+        if provider is None:
+            # Reuse a local provider serving this port instead of starting a
+            # duplicate for the same engine (same port, different provider name).
+            for p in providers.values():
+                base = str(p.get("baseUrl", ""))
+                if local_port(base) and base.rstrip("/").endswith(f":{port}/v1"):
+                    provider = p
+                    break
+        if provider is None:
+            provider = {
+                "baseUrl": f"http://127.0.0.1:{port}/v1",
+                "api": "openai-completions",
+                "apiKey": key_reference,
+                "models": [],
+            }
+            providers[provider_name] = provider
+            created.append(f"created provider {provider_name}")
+
+        models = provider.setdefault("models", [])
+        context_window = int(os.environ.get("CONTEXT_WINDOW", "1048576"))
+        if not models:
+            models.append({
+                "id": model_id,
+                "reasoning": True,
+                "input": ["text"],
+                "contextWindow": context_window,
+            })
+            created.append(f"created model {model_id}")
+        else:
+            if not any(m.get("id") == model_id for m in models):
+                models[0]["id"] = model_id
+                created.append(f"model id -> {model_id}")
+            # add the declared window to a row that lacks it (fresh-ish row
+            # from an older wrapper) without overwriting an authored one
+            if models[0].get("id") == model_id and "contextWindow" not in models[0]:
+                models[0]["contextWindow"] = context_window
+                created.append(f"contextWindow -> {context_window}")
+
+        if not created:
+            return ["untouched"]
+
+        fd, tmp = tempfile.mkstemp(dir=path.parent)
+        try:
+            with os.fdopen(fd, "w") as out:
+                json.dump(config, out, indent=2)
+                out.write("\n")
+            try:
+                os.chmod(tmp, path.stat().st_mode)
+            except OSError:
+                try:
+                    os.chmod(tmp, 0o600)
+                except OSError:
+                    pass
+            json.loads(Path(tmp).read_text())
+            backup = path.with_suffix(path.suffix + ".bak")
+            if path.exists() and not backup.exists():
+                os.replace(path, backup)
+            os.replace(tmp, path)
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(tmp)
+        return created
+    finally:
+        os.close(lock_fd)
+
+
+def run_ctl(port, *argv: str) -> tuple[int, str]:
+    result = subprocess.run([CTL, "--port", str(port)] + list(argv),
+                            capture_output=True, text=True)
+    return result.returncode, (result.stdout + result.stderr).strip()
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if any(a in ("-h", "--help") for a in args):
+        print(__doc__)
+        return 0
+
+    # consume our flags ONLY in the leading position; everything else is
+    # pi's arguments, which are passed through untouched
+    port = None
+    if args and args[0] == "--port":
+        if len(args) < 2:
+            print("mlx-vlm-up: --port needs a value", file=sys.stderr)
+            return 1
+        try:
+            port = int(args[1])
+        except ValueError:
+            print("mlx-vlm-up: --port needs a number", file=sys.stderr)
+            return 1
+        args = args[2:]
+    port = port or lib.port_of(os.environ.get("PORT") or os.environ.get("MLX_VLM_PORT"))
+
+    # 1. key exists (minting form) — models.json references the --show form
+    try:
+        lib.api_key(port)
+    except OSError as e:
+        print(f"mlx-vlm-up: cannot manage key store: {e}", file=sys.stderr)
+        return 1
+    key_reference = f"!{REPO_DIR}/mlx-vlm-ctl key --show {port}"
+
+    # 2. resolve the model and keep the first models.json row pointed at it
+    expected, source = lib.model_resolve(port)
+    model_dir = os.environ.get("MODEL_DIR")
+    if model_dir:
+        if not Path(model_dir).is_dir():
+            print(f"mlx-vlm-up: MODEL_DIR is not a directory: {model_dir}", file=sys.stderr)
+            return 1
+        expected, source = model_dir, "MODEL_DIR"
+
+    provider_name = os.environ.get("PI_PROVIDER_NAME", PROVIDER_DEFAULT)
+    models_json = models_json_path()
+    created = write_models_json(models_json, expected, port, key_reference, provider_name)
+    if created == ["untouched"]:
+        print(f"models.json: untouched (:{port} already declared)")
+    elif created:
+        print(f"models.json: {', '.join(created)} for :{port}")
+
+    # 3. make sure the server is up and serves the expected model
+    rc, out = run_ctl(port, "up")
+    for line in out.splitlines():
+        print(f"  {line}")
+    if rc != 0:
+        # the port serves a different model (a launch that names a model must
+        # switch engines) — take over, like splash-up does on a context switch
+        rc, out = run_ctl(port, "restart")
+        for line in out.splitlines():
+            print(f"  {line}")
+        if rc != 0:
+            return rc
+
+    # 4. print the pi line; exec pi only when args were given
+    pi_cmd = os.environ.get("PI_CMD", "pi")
+    base_url = f"http://127.0.0.1:{port}/v1"
+    print(f"engine verified: {expected} on {base_url}")
+    pi_line = f"{pi_cmd} --provider {provider_name} --model {expected}"
+    if not args:
+        print(f"pi: {pi_line}")
+        return 0
+    if shutil.which(pi_cmd) is None:
+        # pi missing: say so honestly; do not pretend to exec
+        print(f"mlx-vlm-up: {pi_cmd} not found on PATH — pi line: {pi_line}", file=sys.stderr)
+        return 1
+    os.execvpe(pi_cmd, [pi_cmd] + args, os.environ)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

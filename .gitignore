@@ -1,0 +1,13 @@
+# Per-box menu (gitignored — hardware differs per box).
+models.list
+# Per-box tuning values (gitignored — the box's standing decision, not the repo's).
+tune.local
+tune.local.*
+# Local virtualenv (rebuilt per box).
+.venv/
+# Local assembled checkpoint views (not part of the repo; symlinked views of the
+# HF cache, inspect in place).
+weights/
+# Scratch (handoffs, detached-run logs).
+.scratch/
+.DS_Store

@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""mlx-vlm-exec — the strict-relaxed launcher for the real mlx_vlm server.
+
+Purpose: mlx-vlm's server never passes `strict=False` through to
+`mlx_vlm.utils.load` (see issue #1958 — the loader accepts the flag, the CLI
+does not). Text-only checkpoints — the wrapper's target, e.g. the Lightning
+NVFP4/OptiQ-4bit checkpoints — ship no vision weights, so strict=True raises
+"Missing N parameters: vision_tower..." and the engine never starts.
+
+This shim defaults strict=False for every load in the engine, exactly as the
+issue's workaround does, without patching the engine in place.
+
+Honest limits (read before use):
+  - A multimodal checkpoint loaded through this shim has its missing weights
+    silently tolerated instead of rejected. Do not point the wrapper at
+    multimodal checkpoints — this shim exists for the text-only Lightning.
+  - Sending an image to a model loaded this way produces garbage rather than
+    an error (the vision tower is uninitialized).
+
+The CLI is the real `mlx_vlm.server` — same flags, same app, same process.
+"""
+from __future__ import annotations
+
+import sys
+
+import mlx_vlm.utils
+import mlx_vlm.server.generation
+
+_orig_load = mlx_vlm.utils.load
+
+
+def lenient(*args, **kwargs):
+    kwargs.setdefault("strict", False)
+    return _orig_load(*args, **kwargs)
+
+
+mlx_vlm.utils.load = lenient
+# generation.py does `from ..utils import load`, so it holds its own binding
+# — patching utils.load alone does nothing (see issue #1958).
+mlx_vlm.server.generation.load = lenient
+
+from mlx_vlm.server.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main())

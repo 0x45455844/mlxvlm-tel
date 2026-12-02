@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""mlx-vlm-ctl — manage the mlx-vlm server (pure server control, no pi).
+
+    mlx-vlm-ctl up      [PORT]   start the server if not verified ready and exit
+    mlx-vlm-ctl model   [PORT]   what `up` would serve, where from
+    mlx-vlm-ctl status  [PORT]   default: model, readiness, pid, log
+    mlx-vlm-ctl stop    [PORT]   graceful: SIGTERM then KILL after $STOP_GRACE
+    mlx-vlm-ctl restart [PORT]   stop (if running), then up
+    mlx-vlm-ctl logs    [PORT]   tail the serve log
+    mlx-vlm-ctl key     [PORT]   print the per-port key (generates it if new)
+    mlx-vlm-ctl key --show [PORT]  print the key WITHOUT generating (exit 1 if absent)
+    mlx-vlm-ctl key --list       census the per-port key store
+    mlx-vlm-ctl tuning           env + tune.local in effect (tune.local wins)
+
+PORT defaults to $PORT, then 8300. State is under ~/Library/Logs/mlxvlm/ and
+~/Library/Application Support/MlxVlm/.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mlx_vlm_lib as lib
+
+
+def cmd_up(port: int) -> int:
+    expected, source = lib.model_resolve(port)
+    model_dir = os.environ.get("MODEL_DIR")
+    if model_dir:
+        if not Path(model_dir).is_dir():
+            print(f"mlx-vlm-ctl: MODEL_DIR is not a directory: {model_dir}", file=sys.stderr)
+            return 1
+        expected = model_dir
+        source = "MODEL_DIR"
+    try:
+        key = lib.api_key(port)
+    except OSError as e:
+        print(f"mlx-vlm-ctl: cannot manage key store: {e}", file=sys.stderr)
+        return 1
+
+    print(f"model: {expected} ({source})")
+    served = lib.served_model(lib.host_of(), port, key)
+    if served == expected:
+        print(f"mlx-vlm-ctl: already up and verified for {expected}")
+        return 0
+    if served:
+        print(f"mlx-vlm-ctl: port {port} answers for a different model ({served}), refused",
+              file=sys.stderr)
+        print("mlx-vlm-ctl: use 'restart' to take over the port", file=sys.stderr)
+        return 1
+
+    mtp = lib.tune_get("MTP") != "0"
+    draft_block = int(lib.tune_get("DRAFT_BLOCK_SIZE") or "3")
+    host = lib.host_of()
+    print(f"mlx-vlm-ctl: not up; starting (port {port}, host {host})…")
+    try:
+        lib.start_server(port, host, expected, key, mtp, draft_block)
+    except Exception as e:
+        print(f"mlx-vlm-ctl: failed to launch server: {e}", file=sys.stderr)
+        return 1
+
+    banner = lib.wait_for_serving(host, port, expected, key, lib.WAIT_TIMEOUT)
+    if banner and banner != "DEAD" and not banner.startswith("FAILED:"):
+        print(f"mlx-vlm-ctl: server ready on :{port} — verified serving {banner}")
+        return 0
+    if banner.startswith("FAILED:"):
+        print(f"mlx-vlm-ctl: engine failed to start: {banner[len('FAILED:'):]}", file=sys.stderr)
+    elif banner == "DEAD":
+        print(f"mlx-vlm-ctl: engine died while starting (see {lib.log_file(port)})", file=sys.stderr)
+    else:
+        print(f"mlx-vlm-ctl: timed out waiting for :{port} to answer for {expected}", file=sys.stderr)
+    print(f"mlx-vlm-ctl: see {lib.log_file(port)}", file=sys.stderr)
+    return 1
+
+
+def cmd_model(port: int) -> int:
+    expected, source = lib.model_resolve(port)
+    model_dir = os.environ.get("MODEL_DIR")
+    if model_dir:
+        if not Path(model_dir).is_dir():
+            print(f"mlx-vlm-ctl: MODEL_DIR is not a directory: {model_dir}", file=sys.stderr)
+            return 1
+        expected, source = model_dir, "MODEL_DIR"
+    mtp = lib.tune_get("MTP") != "0"
+    draft = lib.tune_get("DRAFT_BLOCK_SIZE") or "3"
+    print(f"{expected} ({source})")
+    print(f"draft: {'mtp block ' + draft if mtp else 'none'}")
+    print(f"host: {lib.host_of()}")
+    return 0
+
+
+def cmd_status(port: int) -> int:
+    expected, source = lib.model_resolve(port)
+    model_dir = os.environ.get("MODEL_DIR")
+    mtp = lib.tune_get("MTP") != "0"
+    host = lib.host_of()
+    print(f"port:   :{port} (host {host})")
+    print(f"model:  {expected} ({source})")
+    if model_dir:
+        print(f"local: {model_dir}")
+    pid = lib.server_process(port)
+    if pid:
+        age = int(time.time() - lib.pid_file(port).stat().st_mtime)
+        print(f"pid:    {pid} ({age}s up)")
+    else:
+        print("pid:    ? (not running)")
+    try:
+        key = lib.api_key(port, mint=False)
+        served = lib.served_model(host, port, key)
+    except KeyError:
+        key, served = "", ""
+    if served:
+        match = "ready" if served == expected else "serving ANOTHER MODEL"
+        print(f"serving: {served} [{match}]")
+    else:
+        print("serving: ? (not answering)")
+    print(f"draft:  {'mtp (block ' + (lib.tune_get('DRAFT_BLOCK_SIZE') or '3') + ')' if mtp else 'none'}")
+    if lib.lock_model(port):
+        print(f"lock:   {lib.lock_model(port)}")
+    print(f"log:    {lib.log_file(port)}")
+    return 0
+
+
+def cmd_stop(port: int) -> int:
+    stopped = lib.stop_server(port)
+    print(f"mlx-vlm-ctl: stopped (:{port})" if stopped else f"mlx-vlm-ctl: :{port} not running")
+    return 0
+
+
+def cmd_restart(port: int) -> int:
+    if lib.server_process(port):
+        cmd_stop(port)
+    return cmd_up(port)
+
+
+def cmd_logs(port: int) -> int:
+    log = lib.log_file(port)
+    if not log.exists():
+        print(f"mlx-vlm-ctl: no log yet ({log})", file=sys.stderr)
+        return 1
+    lines = Path(log).read_text().splitlines()
+    for line in lines[-100:]:
+        print(line)
+    return 0
+
+
+def cmd_key(port: int, mint: bool, show_list: bool = False) -> int:
+    if show_list:
+        keys = sorted(lib.keys_dir().glob("*")) if lib.keys_dir().exists() else []
+        if not keys:
+            print("mlx-vlm-ctl: no key files")
+            return 0
+        for f in keys:
+            print(f":{f.name}  ({f.stat().st_size} bytes, mode {oct(f.stat().st_mode & 0o777)})")
+        return 0
+    try:
+        key = lib.api_key(port, mint=mint)
+    except KeyError:
+        print(f"mlx-vlm-ctl: no key configured for :{port}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"mlx-vlm-ctl: cannot read key store: {e}", file=sys.stderr)
+        return 1
+    print(key)
+    return 0
+
+
+def cmd_tuning() -> int:
+    tune = lib.read_tune()
+    names = ["MODEL", "MODEL_DIR", "HOST", "PORT", "MTP", "DRAFT_BLOCK_SIZE",
+             "STOP_GRACE", "WAIT_TIMEOUT"]
+    seen = set()
+    for name in names:
+        value = tune.get(name) or os.environ.get(name, "")
+        if value:
+            source = "tune.local" if name in tune else "env"
+            print(f"{name}={value}  # {source}")
+            seen.add(name)
+    for name, value in tune.items():
+        if name not in seen:
+            print(f"{name}={value}  # tune.local")
+    return 0
+
+
+def add_port_arg(p):
+    p.add_argument("port", nargs="?", type=int, default=None,
+                   help="server port (default: $PORT, then 8300)")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="manage the mlx-vlm server")
+    parser.add_argument("--port", type=int, default=None, dest="opt_port",
+                        help="server port (default: $PORT, then 8300)")
+    sub = parser.add_subparsers(dest="cmd", metavar="command")
+    for name in ("up", "model", "status", "stop", "restart", "logs"):
+        add_port_arg(sub.add_parser(name))
+    key_p = sub.add_parser("key")
+    key_p.add_argument("--show", action="store_true",
+                       help="print the key WITHOUT generating it; exit 1 if absent")
+    key_p.add_argument("--list", action="store_true",
+                       help="list every key file in the store")
+    add_port_arg(key_p)
+    sub.add_parser("tuning")
+    args = parser.parse_args()
+
+    port = args.opt_port or getattr(args, "port", None) or lib.port_of(os.environ.get("PORT") or os.environ.get("MLX_VLM_PORT"))
+
+    if args.cmd == "up":
+        return cmd_up(port)
+    if args.cmd == "model":
+        return cmd_model(port)
+    if args.cmd == "status":
+        return cmd_status(port)
+    if args.cmd == "stop":
+        return cmd_stop(port)
+    if args.cmd == "restart":
+        return cmd_restart(port)
+    if args.cmd == "logs":
+        return cmd_logs(port)
+    if args.cmd == "key":
+        return cmd_key(port, mint=not args.show, show_list=args.list)
+    if args.cmd == "tuning":
+        return cmd_tuning()
+    print("mlx-vlm-ctl: unknown command", file=sys.stderr)
+    parser.print_help(sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
