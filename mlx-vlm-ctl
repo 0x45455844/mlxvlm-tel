@@ -61,7 +61,7 @@ def cmd_up(port: int) -> int:
     served = lib.served_model(host, port, key)
     takeover = False
     mtp = lib.tune_get("MTP") != "0"
-    draft_block = int(lib.tune_get("DRAFT_BLOCK_SIZE") or "3")
+    draft_block = lib.tune_get("DRAFT_BLOCK_SIZE") or "3"
     launch = lib.launch_config(mtp, draft_block, ctx)
     if served == expected:
         recorded = lib.read_launch(port)
