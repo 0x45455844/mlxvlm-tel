@@ -85,14 +85,14 @@ pid2=$(cat "$logdir/serve-$port.pid" 2>/dev/null)
 # --- garbage DRAFT_BLOCK_SIZE: the raw value flows through (launch_config's
 # contract) — no int() traceback on the already-up path; the REAL engine
 # rejects garbage at launch, the fake is permissive by design
-out7a=$(DRAFT_BLOCK_SIZE=abc "$CTR" --port "$port" up 2>&1)
+out9=$(DRAFT_BLOCK_SIZE=abc "$CTR" --port "$port" up 2>&1)
 rc=$?
-printf '%s\n' "$out7a"
+printf '%s\n' "$out9"
 [ "$rc" -eq 0 ] && ok "garbage block: launch does not crash the wrapper" || bad "garbage block: launch does not crash the wrapper (rc=$rc)"
-printf '%s\n' "$out7a" | grep -q "Traceback" && bad "garbage block: no traceback" || ok "garbage block: no traceback"
-out7b=$(DRAFT_BLOCK_SIZE=abc "$CTR" --port "$port" up 2>&1)
-printf '%s\n' "$out7b" | grep -q "already up" && ok "garbage block: already-up path is clean" || bad "garbage block: already-up path is clean"
-python3 - "$runtime/serve-$port.launch" <<'PY' && ok "garbage block: recorded raw" || bad "garbage block: recorded raw"
+printf '%s\n' "$out9" | grep -q "Traceback" && bad "garbage block: no traceback" || ok "garbage block: no traceback"
+out10=$(DRAFT_BLOCK_SIZE=abc "$CTR" --port "$port" up 2>&1)
+printf '%s\n' "$out10" | grep -q "already up" && ok "garbage block: already-up path is clean" || bad "garbage block: already-up path is clean"
+python3 - "$LAUNCH" <<'PY' && ok "garbage block: recorded raw" || bad "garbage block: recorded raw"
 import json, sys
 cfg = json.load(open(sys.argv[1]))
 assert cfg.get("draft_block") == "abc", cfg
