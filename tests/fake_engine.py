@@ -49,6 +49,8 @@ ap.add_argument("--gate", default="")
 ap.add_argument("--models", default="200")
 ap.add_argument("--health-fail", action="store_true",
                 help="report a pre-load failure: /health returns preload_failures, /v1/models stays loaded:false forever")
+ap.add_argument("--max-kv-size", type=int, default=None,
+                help="like the real engine: cap /health's effective_context_limit at this many tokens")
 ap.add_argument("--signal-log", default="")
 a = ap.parse_args()
 STARTED = time.time()
@@ -81,9 +83,9 @@ class Handler(BaseHTTPRequestHandler):
             if not gate_open:
                 self._send(503, {"status": "loading"})
                 return
-            if a.key and self.headers.get("Authorization") != "Bearer " + a.key:
-                self._send(401, {"detail": "Invalid API key"})
-                return
+            # /health answers with NO key (the real engine's shape — the
+            # docstring above and the README's "what up verifies" say so);
+            # only /v1/models and /metrics gate on the bearer
             if a.health_fail:
                 self._send(200, {
                     "status": "failed",
@@ -107,13 +109,15 @@ class Handler(BaseHTTPRequestHandler):
                     "apc_enabled": False,
                 })
                 return
+            native = 1048576
+            effective = min(native, a.max_kv_size) if a.max_kv_size else native
             self._send(200, {
                 "status": "healthy",
                 "loaded_model": a.model,
                 "model_ready": True,
-                "loaded_context_size": 1048576,
-                "configured_context_limit": None,
-                "effective_context_limit": 1048576,
+                "loaded_context_size": native,
+                "configured_context_limit": a.max_kv_size,
+                "effective_context_limit": effective,
                 "apc_enabled": False,
             })
             return

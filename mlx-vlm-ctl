@@ -13,7 +13,11 @@
     mlx-vlm-ctl tuning           env + tune.local in effect (tune.local wins)
 
 PORT defaults to $PORT, then 8300. State is under ~/Library/Logs/mlxvlm/ and
-~/Library/Application Support/MlxVlm/.
+~/Library/Application Support/MlxVlm/. CTX (alias MAX_CONTEXT, e.g. 500k)
+caps the engine with --max-kv-size; the KV_* dials (KV_BITS & friends) pass
+through to the engine's KV-quant flags. Launch-affecting knobs that change
+while a server runs (CTX, KV_*, MTP, DRAFT_BLOCK_SIZE) restart it — the
+splash-up shape.
 """
 from __future__ import annotations
 
@@ -43,11 +47,48 @@ def cmd_up(port: int) -> int:
         return 1
 
     print(f"model: {expected} ({source})")
-    served = lib.served_model(lib.host_of(), port, key)
+    try:
+        ctx = lib.ctx_tokens()
+    except ValueError as e:
+        print(f"mlx-vlm-ctl: {e}", file=sys.stderr)
+        return 1
+    if ctx:
+        print(f"context: --max-kv-size {ctx}")
+    kv = lib.kv_flags()
+    if kv:
+        print(f"kv: {' '.join(kv)}")
+    host = lib.host_of()
+    served = lib.served_model(host, port, key)
+    takeover = False
+    mtp = lib.tune_get("MTP") != "0"
+    draft_block = lib.tune_get("DRAFT_BLOCK_SIZE") or "3"
+    launch = {"mtp": mtp, "draft_block": str(draft_block),
+              "ctx": str(ctx) if ctx else "", **lib.kv_config()}
     if served == expected:
-        print(f"mlx-vlm-ctl: already up and verified for {expected}")
-        return 0
-    if served:
+        recorded = lib.read_launch(port)
+        if recorded is not None and recorded != launch:
+            # the knobs a running server was started with are only knowable
+            # from the launch record — /health reports neither KV nor MTP
+            changed = sorted(k for k in set(recorded) | set(launch)
+                             if recorded.get(k) != launch.get(k))
+            print(f"mlx-vlm-ctl: launch knobs changed ({', '.join(changed)}); restarting server")
+            lib.stop_server(port)
+            takeover = True
+        elif ctx is not None:
+            # no launch record (a hand-launched server): the context limit
+            # IS visible live, so it still gets the splash-up check
+            live = lib.effective_context(host, port)
+            if live is not None and live != ctx:
+                print(f"mlx-vlm-ctl: live context is {live}, requested {ctx}; restarting server")
+                lib.stop_server(port)
+                takeover = True
+            else:
+                print(f"mlx-vlm-ctl: already up and verified for {expected}")
+                return 0
+        else:
+            print(f"mlx-vlm-ctl: already up and verified for {expected}")
+            return 0
+    if served and not takeover:
         print(f"mlx-vlm-ctl: port {port} answers for a different model ({served}), refused",
               file=sys.stderr)
         print("mlx-vlm-ctl: use 'restart' to take over the port", file=sys.stderr)
@@ -55,16 +96,20 @@ def cmd_up(port: int) -> int:
 
     mtp = lib.tune_get("MTP") != "0"
     draft_block = int(lib.tune_get("DRAFT_BLOCK_SIZE") or "3")
-    host = lib.host_of()
     print(f"mlx-vlm-ctl: not up; starting (port {port}, host {host})…")
     try:
-        lib.start_server(port, host, expected, key, mtp, draft_block)
+        lib.start_server(port, host, expected, key, mtp, draft_block, max_kv=ctx, kv=kv)
     except Exception as e:
         print(f"mlx-vlm-ctl: failed to launch server: {e}", file=sys.stderr)
         return 1
 
     banner = lib.wait_for_serving(host, port, expected, key, lib.WAIT_TIMEOUT)
     if banner and banner != "DEAD" and not banner.startswith("FAILED:"):
+        if ctx:
+            live = lib.effective_context(host, port)
+            if live is not None and live != ctx:
+                print(f"mlx-vlm-ctl: WARNING: engine reports context {live}, requested {ctx} "
+                      f"(see {lib.log_file(port)})", file=sys.stderr)
         print(f"mlx-vlm-ctl: server ready on :{port} — verified serving {banner}")
         return 0
     if banner.startswith("FAILED:"):
@@ -89,6 +134,13 @@ def cmd_model(port: int) -> int:
     draft = lib.tune_get("DRAFT_BLOCK_SIZE") or "3"
     print(f"{expected} ({source})")
     print(f"draft: {'mtp block ' + draft if mtp else 'none'}")
+    try:
+        ctx = lib.ctx_tokens()
+    except ValueError:
+        ctx = None
+    print(f"context: {ctx or 'engine default (no --max-kv-size)'}")
+    kv = lib.kv_flags()
+    print(f"kv: {' '.join(kv) if kv else 'engine default (no KV quantization)'}")
     print(f"host: {lib.host_of()}")
     return 0
 
@@ -119,6 +171,16 @@ def cmd_status(port: int) -> int:
     else:
         print("serving: ? (not answering)")
     print(f"draft:  {'mtp (block ' + (lib.tune_get('DRAFT_BLOCK_SIZE') or '3') + ')' if mtp else 'none'}")
+    try:
+        ctx = lib.ctx_tokens()
+    except ValueError:
+        ctx = None
+    if ctx:
+        live = lib.effective_context(host, port) if served else None
+        print(f"ctx:    {ctx} requested" + (f" ({live} live)" if live else ""))
+    kv = lib.kv_flags()
+    if kv:
+        print(f"kv:     {' '.join(kv)}")
     if lib.lock_model(port):
         print(f"lock:   {lib.lock_model(port)}")
     print(f"log:    {lib.log_file(port)}")
@@ -172,7 +234,7 @@ def cmd_key(port: int, mint: bool, show_list: bool = False) -> int:
 def cmd_tuning() -> int:
     tune = lib.read_tune()
     names = ["MODEL", "MODEL_DIR", "HOST", "PORT", "MTP", "DRAFT_BLOCK_SIZE",
-             "STOP_GRACE", "WAIT_TIMEOUT"]
+             "CTX", "STOP_GRACE", "WAIT_TIMEOUT"] + [n for n, _ in lib.KV_KNOBS]
     seen = set()
     for name in names:
         value = tune.get(name) or os.environ.get(name, "")

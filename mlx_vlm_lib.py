@@ -38,6 +38,35 @@ MODEL_LIST = Path(os.environ.get("MODEL_LIST", REPO_DIR / "models.list"))
 
 STOP_GRACE = int(os.environ.get("STOP_GRACE", "20"))
 WAIT_TIMEOUT = int(os.environ.get("WAIT_TIMEOUT", "900"))
+
+# KV-quant dials: env/tune name -> engine flag. The engine defaults to NO KV
+# quantization (full-precision cache); every flag here only matters with
+# KV_BITS set. Passed through untouched — the engine validates the values.
+KV_KNOBS = [
+    ("KV_BITS", "--kv-bits"),
+    ("KV_KEY_BITS", "--kv-key-bits"),
+    ("KV_VALUE_BITS", "--kv-value-bits"),
+    ("KV_KEY_SCHEME", "--kv-key-scheme"),
+    ("KV_VALUE_SCHEME", "--kv-value-scheme"),
+    ("KV_QUANT_SCHEME", "--kv-quant-scheme"),
+    ("KV_GROUP_SIZE", "--kv-group-size"),
+    ("QUANTIZED_KV_START", "--quantized-kv-start"),
+]
+
+
+def kv_config() -> dict:
+    """The KV dials actually set, as a dict — the launch fingerprint's KV part."""
+    return {name: tune_get(name) for name, _ in KV_KNOBS if tune_get(name)}
+
+
+def kv_flags() -> list:
+    """The set KV dials as engine argv."""
+    flags = []
+    for name, flag in KV_KNOBS:
+        value = tune_get(name)
+        if value:
+            flags += [flag, value]
+    return flags
 def default_launcher_argv():
     """argv prefix for the engine launcher: the venv's python + shim when a
     repo venv exists (the recommended install), else the shim with any
@@ -85,6 +114,24 @@ def tune_get(name) -> str:
     return os.environ.get(name, "")
 
 
+def ctx_tokens():
+    """CTX (alias MAX_CONTEXT, tune.local wins over env) as raw tokens:
+    '500k'/'128K' -> *1024, '1M' -> *1048576, bare number = tokens.
+    None when unset; ValueError on garbage. This is the engine's
+    --max-kv-size cap — the shape splash-up gives CTX."""
+    raw = (tune_get("CTX") or tune_get("MAX_CONTEXT") or "").strip()
+    if not raw:
+        return None
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([kKmM])?", raw)
+    if not m:
+        raise ValueError(f"CTX is not a size: {raw!r} (try 128K, 500k, 1M, or raw tokens)")
+    mult = {"k": 1024, "m": 1024 * 1024}[m.group(2).lower()] if m.group(2) else 1
+    value = int(float(m.group(1)) * mult)
+    if value <= 0:
+        raise ValueError(f"CTX must be positive: {raw!r}")
+    return value
+
+
 def read_models_list() -> list:
     out = []
     if not MODEL_LIST.exists():
@@ -101,6 +148,24 @@ def read_models_list() -> list:
 
 def lock_file(port):
     return RUNTIME / f"serve-{port}.lock"
+
+
+def launch_file(port):
+    return RUNTIME / f"serve-{port}.launch"
+
+
+def write_launch(port, config: dict):
+    """Record what `up` launched this port with — /health reports neither the
+    KV dials nor which knobs a hand-launched server got, so a running server's
+    config can only be known from the launch that started it."""
+    launch_file(port).write_text(json.dumps(config, sort_keys=True) + "\n")
+
+
+def read_launch(port):
+    try:
+        return json.loads(launch_file(port).read_text())
+    except Exception:
+        return None
 
 
 def lock_model(port) -> str:
@@ -215,16 +280,34 @@ def served_model(host, port, key, timeout=5.0):
         return ""
 
 
-def build_argv(port, host, model, key, mtp, draft_block):
+def build_argv(port, host, model, key, mtp, draft_block, max_kv=None, kv=None):
     argv = default_launcher_argv() + ["--model", model, "--host", host, "--port", str(port),
             "--api-key", key, "--trust-remote-code"]
     if mtp:
         argv += ["--draft-kind", "mtp", "--draft-block-size", str(draft_block),
                  "--draft-model", model]
+    if max_kv:
+        argv += ["--max-kv-size", str(max_kv)]
+    if kv:
+        argv += list(kv)
     return argv
 
 
-def start_server(port, host, model, key, mtp, draft_block):
+def effective_context(host, port, timeout=5.0):
+    """The engine's own effective context limit from /health, or None.
+    /health answers with no key — same source the tel dashboard reads."""
+    try:
+        with urllib.request.urlopen(
+                urllib.request.Request(f"http://{host}:{port}/health"),
+                timeout=timeout) as resp:
+            payload = json.loads(resp.read())
+        value = payload.get("effective_context_limit")
+        return int(value) if isinstance(value, (int, float)) else None
+    except Exception:
+        return None
+
+
+def start_server(port, host, model, key, mtp, draft_block, max_kv=None, kv=None):
     LOGS.mkdir(parents=True, exist_ok=True)
     RUNTIME.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
@@ -235,12 +318,14 @@ def start_server(port, host, model, key, mtp, draft_block):
         env["APC_ENABLED"] = "1"
     log = open(log_file(port), "a")
     proc = subprocess.Popen(
-        build_argv(port, host, model, key, mtp, draft_block),
+        build_argv(port, host, model, key, mtp, draft_block, max_kv, kv),
         stdout=log, stderr=subprocess.STDOUT,
         start_new_session=True, env=env,
     )
     pid_file(port).write_text(str(proc.pid))
     lock_file(port).write_text(model + "\n")
+    write_launch(port, {"mtp": bool(mtp), "draft_block": str(draft_block),
+                        "ctx": str(max_kv) if max_kv else "", **kv_config()})
     return proc
 
 
@@ -274,6 +359,7 @@ def stop_server(port, grace=STOP_GRACE):
         try:
             pid_file(port).unlink()
             lock_file(port).unlink()
+            launch_file(port).unlink()
         except FileNotFoundError:
             pass
         return False
@@ -297,6 +383,10 @@ def stop_server(port, grace=STOP_GRACE):
             pass
     try:
         pid_file(port).unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        launch_file(port).unlink()
     except FileNotFoundError:
         pass
     return True

@@ -11,3 +11,4 @@ weights/
 # Scratch (handoffs, detached-run logs).
 .scratch/
 .DS_Store
+__pycache__/

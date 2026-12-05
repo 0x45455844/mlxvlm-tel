@@ -13,7 +13,12 @@ one row, only its `id` is ever rewritten, sampling stays hand-authored, and the
 key is a REFERENCE — `!<repo>/mlx-vlm-ctl key --show <port>` — never a copy.
 
 Config by environment: MODEL, MODEL_DIR, PORT, HOST, MTP, DRAFT_BLOCK_SIZE,
-PI_PROVIDER_NAME, PI_CMD (tests), TUNE_FILE, MODEL_LIST.
+CTX (alias MAX_CONTEXT, e.g. 500k — the engine's --max-kv-size cap AND the
+pi row's contextWindow), the KV-quant dials (KV_BITS, KV_KEY_BITS,
+KV_VALUE_BITS, KV_KEY_SCHEME, KV_VALUE_SCHEME, KV_QUANT_SCHEME,
+KV_GROUP_SIZE, QUANTIZED_KV_START — passed to the engine untouched; the
+engine defaults to NO KV quantization), PI_PROVIDER_NAME, PI_CMD (tests),
+TUNE_FILE, MODEL_LIST. Launch knobs that change while a server runs restart it.
 """
 from __future__ import annotations
 
@@ -46,7 +51,7 @@ def local_port(url: str) -> bool:
 
 
 def write_models_json(path: Path, model_id: str, port: int, key_reference: str,
-                     provider_name: str) -> list[str]:
+                     provider_name: str, context_window: int) -> list[str]:
     """Bootstrap-only entry maintenance. NEVER touches samplingParams or an
     existing apiKey. Only `id` is re-pointed when the served model changes."""
     import fcntl
@@ -79,7 +84,6 @@ def write_models_json(path: Path, model_id: str, port: int, key_reference: str,
             created.append(f"created provider {provider_name}")
 
         models = provider.setdefault("models", [])
-        context_window = int(os.environ.get("CONTEXT_WINDOW", "1048576"))
         if not models:
             models.append({
                 "id": model_id,
@@ -92,9 +96,10 @@ def write_models_json(path: Path, model_id: str, port: int, key_reference: str,
             if not any(m.get("id") == model_id for m in models):
                 models[0]["id"] = model_id
                 created.append(f"model id -> {model_id}")
-            # add the declared window to a row that lacks it (fresh-ish row
-            # from an older wrapper) without overwriting an authored one
-            if models[0].get("id") == model_id and "contextWindow" not in models[0]:
+            # contextWindow is the wrapper's field: keep the row pointing at
+            # what this launch declares (CTX or the default), so pi's
+            # compaction threshold never disagrees with the engine's cap
+            if models[0].get("id") == model_id and models[0].get("contextWindow") != context_window:
                 models[0]["contextWindow"] = context_window
                 created.append(f"contextWindow -> {context_window}")
 
@@ -162,6 +167,12 @@ def main() -> int:
     key_reference = f"!{REPO_DIR}/mlx-vlm-ctl key --show {port}"
 
     # 2. resolve the model and keep the first models.json row pointed at it
+    try:
+        ctx = lib.ctx_tokens()
+    except ValueError as e:
+        print(f"mlx-vlm-up: {e}", file=sys.stderr)
+        return 1
+    context_window = ctx or int(os.environ.get("CONTEXT_WINDOW", "1048576"))
     expected, source = lib.model_resolve(port)
     model_dir = os.environ.get("MODEL_DIR")
     if model_dir:
@@ -172,7 +183,8 @@ def main() -> int:
 
     provider_name = os.environ.get("PI_PROVIDER_NAME", PROVIDER_DEFAULT)
     models_json = models_json_path()
-    created = write_models_json(models_json, expected, port, key_reference, provider_name)
+    created = write_models_json(models_json, expected, port, key_reference,
+                                provider_name, context_window)
     if created == ["untouched"]:
         print(f"models.json: untouched (:{port} already declared)")
     elif created:

@@ -54,7 +54,8 @@ s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.clos
 
     cat >"$bin/fake-mlxvlm" <<'LAUNCHER'
 #!/bin/sh
-MODEL="" PORT="" KEY=""
+[ -n "${FAKE_ARGV_LOG:-}" ] && printf '%s\n' "$*" >> "$FAKE_ARGV_LOG"
+MODEL="" PORT="" KEY="" KV=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) MODEL="$2"; shift 2 ;;
@@ -65,10 +66,12 @@ while [ $# -gt 0 ]; do
     --draft-kind) shift 2 ;;
     --draft-block-size) shift 2 ;;
     --draft-model) shift 2 ;;
+    --max-kv-size) KV="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
 exec python3 "__FAKE_ENGINE__" --port "$PORT" --key "$KEY" --model "$MODEL" \
+  ${KV:+--max-kv-size "$KV"} \
   ${FAKE_GATE:+--gate "$FAKE_GATE"} \
   ${FAKE_MODE:+--models "$FAKE_MODE"} \
   ${FAKE_WRONGID:+--wrongid "$FAKE_WRONGID"} \
