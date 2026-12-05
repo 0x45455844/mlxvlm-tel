@@ -73,5 +73,14 @@ printf '%s\n' "$out6" | grep -q "launch knobs changed (mtp)" && ok "MTP flip res
 out7=$(KV_GROUP_SIZE=32 "$CTR" tuning 2>&1)
 printf '%s\n' "$out7" | grep -q "KV_GROUP_SIZE=32" && ok "tuning prints the dials" || bad "tuning prints the dials"
 
+# --- fingerprint normalization: "03" and "3" are one value — no restart loop
+"$CTR" --port "$port" stop >/dev/null 2>&1
+DRAFT_BLOCK_SIZE=03 "$CTR" --port "$port" up >/dev/null 2>&1
+pid1=$(cat "$logdir/serve-$port.pid")
+out8=$(DRAFT_BLOCK_SIZE=03 "$CTR" --port "$port" up 2>&1)
+printf '%s\n' "$out8" | grep -q "already up" && ok "normalized fingerprint: no restart loop" || bad "normalized fingerprint: no restart loop"
+pid2=$(cat "$logdir/serve-$port.pid" 2>/dev/null)
+[ -n "$pid2" ] && [ "$pid1" = "$pid2" ] && ok "normalized fingerprint: same pid" || bad "normalized fingerprint: same pid"
+
 echo "== kv: $((fails)) failures"
 [ "$fails" -eq 0 ] && echo PASS || exit 1

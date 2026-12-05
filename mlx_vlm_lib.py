@@ -161,6 +161,18 @@ def write_launch(port, config: dict):
     launch_file(port).write_text(json.dumps(config, sort_keys=True) + "\n")
 
 
+def launch_config(mtp, draft_block, max_kv) -> dict:
+    """The launch fingerprint — built in ONE place, used for both the
+    comparison and the record, so the two cannot drift apart. draft_block is
+    normalized here (raw value in, int-spelled out); pass it raw."""
+    try:
+        block = str(int(draft_block or 3))
+    except (TypeError, ValueError):
+        block = str(draft_block)
+    return {"mtp": bool(mtp), "draft_block": block,
+            "ctx": str(max_kv) if max_kv else "", **kv_config()}
+
+
 def read_launch(port):
     try:
         return json.loads(launch_file(port).read_text())
@@ -324,8 +336,7 @@ def start_server(port, host, model, key, mtp, draft_block, max_kv=None, kv=None)
     )
     pid_file(port).write_text(str(proc.pid))
     lock_file(port).write_text(model + "\n")
-    write_launch(port, {"mtp": bool(mtp), "draft_block": str(draft_block),
-                        "ctx": str(max_kv) if max_kv else "", **kv_config()})
+    write_launch(port, launch_config(mtp, draft_block, max_kv))
     return proc
 
 

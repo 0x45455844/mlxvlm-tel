@@ -61,19 +61,24 @@ def cmd_up(port: int) -> int:
     served = lib.served_model(host, port, key)
     takeover = False
     mtp = lib.tune_get("MTP") != "0"
-    draft_block = lib.tune_get("DRAFT_BLOCK_SIZE") or "3"
-    launch = {"mtp": mtp, "draft_block": str(draft_block),
-              "ctx": str(ctx) if ctx else "", **lib.kv_config()}
+    draft_block = int(lib.tune_get("DRAFT_BLOCK_SIZE") or "3")
+    launch = lib.launch_config(mtp, draft_block, ctx)
     if served == expected:
         recorded = lib.read_launch(port)
-        if recorded is not None and recorded != launch:
-            # the knobs a running server was started with are only knowable
-            # from the launch record — /health reports neither KV nor MTP
-            changed = sorted(k for k in set(recorded) | set(launch)
-                             if recorded.get(k) != launch.get(k))
-            print(f"mlx-vlm-ctl: launch knobs changed ({', '.join(changed)}); restarting server")
-            lib.stop_server(port)
-            takeover = True
+        if recorded is not None:
+            # a record exists: it IS what the server was launched with — the
+            # live /health read below is for the no-record (hand-launched) case
+            if recorded != launch:
+                # the knobs a running server was started with are only knowable
+                # from the launch record — /health reports neither KV nor MTP
+                changed = sorted(k for k in set(recorded) | set(launch)
+                                 if recorded.get(k) != launch.get(k))
+                print(f"mlx-vlm-ctl: launch knobs changed ({', '.join(changed)}); restarting server")
+                lib.stop_server(port)
+                takeover = True
+            else:
+                print(f"mlx-vlm-ctl: already up and verified for {expected}")
+                return 0
         elif ctx is not None:
             # no launch record (a hand-launched server): the context limit
             # IS visible live, so it still gets the splash-up check
@@ -95,7 +100,6 @@ def cmd_up(port: int) -> int:
         return 1
 
     mtp = lib.tune_get("MTP") != "0"
-    draft_block = int(lib.tune_get("DRAFT_BLOCK_SIZE") or "3")
     print(f"mlx-vlm-ctl: not up; starting (port {port}, host {host})…")
     try:
         lib.start_server(port, host, expected, key, mtp, draft_block, max_kv=ctx, kv=kv)

@@ -55,6 +55,13 @@ ap.add_argument("--signal-log", default="")
 a = ap.parse_args()
 STARTED = time.time()
 
+
+def ctx_limits():
+    """The native and effective context limits — ONE source for both /health
+    and /metrics, so the fake's two doors cannot disagree about a cap."""
+    native = 1048576
+    return native, (min(native, a.max_kv_size) if a.max_kv_size else native)
+
 if a.signal_log:
     def _signed(num, _frame):
         with open(a.signal_log, "a") as fh:
@@ -109,8 +116,7 @@ class Handler(BaseHTTPRequestHandler):
                     "apc_enabled": False,
                 })
                 return
-            native = 1048576
-            effective = min(native, a.max_kv_size) if a.max_kv_size else native
+            native, effective = ctx_limits()
             self._send(200, {
                 "status": "healthy",
                 "loaded_model": a.model,
@@ -185,8 +191,8 @@ class Handler(BaseHTTPRequestHandler):
                 "server": {
                     "loaded_model": a.model,
                     "model_ready": True,
-                    "loaded_context_size": 1048576,
-                    "effective_context_limit": 1048576,
+                    "loaded_context_size": ctx_limits()[0],
+                    "effective_context_limit": ctx_limits()[1],
                 },
             })
             return

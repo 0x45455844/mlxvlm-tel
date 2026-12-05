@@ -95,5 +95,31 @@ PY
 out8=$(CTX=512K "$CTR" --port "$port" model 2>&1)
 printf '%s\n' "$out8" | grep -q "context: 524288" && ok "model prints the cap" || bad "model prints the cap"
 
+# --- hand-launched server (no launch record): the live /health backstop
+"$CTR" --port "$port" stop >/dev/null 2>&1
+CTX=256K "$CTR" --port "$port" up >/dev/null 2>&1
+rm -f "$runtime/serve-$port.launch"   # forget the record — the server reads as hand-launched
+out9=$(CTX=512K "$CTR" --port "$port" up 2>&1)
+printf '%s\n' "$out9" | grep -q "live context is 262144, requested 524288; restarting server" \
+    && ok "backstop restarts on mismatch" || bad "backstop restarts on mismatch"
+rm -f "$runtime/serve-$port.launch"   # the restart wrote a record; hand-launch it away again
+out10=$(CTX=512K "$CTR" --port "$port" up 2>&1)
+printf '%s\n' "$out10" | grep -q "already up" && ok "backstop no-op on match" || bad "backstop no-op on match"
+
+# --- CTX above the engine's native: a fresh launch warns and exits 0, and a
+# second up is a no-op (the record matches — the live clamp must NOT restart)
+"$CTR" --port "$port" stop >/dev/null 2>&1
+out11=$(CTX=2m "$CTR" --port "$port" up 2>&1)
+rc=$?
+printf '%s\n' "$out11"
+[ "$rc" -eq 0 ] && ok "clamped CTX: up exits 0" || bad "clamped CTX: up exits 0 (rc=$rc)"
+printf '%s\n' "$out11" | grep -q "WARNING: engine reports context 1048576, requested 2097152" \
+    && ok "clamped CTX: the clamp warns" || bad "clamped CTX: the clamp warns"
+pid1=$(cat "$logdir/serve-$port.pid" 2>/dev/null)
+out12=$(CTX=2m "$CTR" --port "$port" up 2>&1)
+printf '%s\n' "$out12" | grep -q "already up" && ok "clamped CTX: second up is a no-op" || bad "clamped CTX: second up is a no-op"
+pid2=$(cat "$logdir/serve-$port.pid" 2>/dev/null)
+[ -n "$pid2" ] && [ "$pid1" = "$pid2" ] && ok "clamped CTX: same pid" || bad "clamped CTX: same pid"
+
 echo "== ctx: $((fails)) failures"
 [ "$fails" -eq 0 ] && echo PASS || exit 1
