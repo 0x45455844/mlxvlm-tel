@@ -1,4 +1,4 @@
-<!-- budget: ≤ 160 lines / 8 KB — read whole by whoever adopts this on a box. At 135 / 7.4 KB → ok.
+<!-- budget: ≤ 160 lines / 8 KB — read whole by whoever adopts this on a box. At 142 / 7.9 KB → ok.
      Check: ~/.pi/scripts/doc-budget -->
 
 # mlxvlm-tel
@@ -58,6 +58,7 @@ mlx-vlm-ctl model         # what `up` would serve and where it comes from
 mlx-vlm-tel               # live dashboard
 mlx-vlm-tel --once        # single snapshot
 mlx-vlm-tel --prometheus  # raw /metrics
+python3 tel_schema.py     # the spine: which fields this engine answers, which it cannot
 ```
 
 ## Config
@@ -111,9 +112,15 @@ column, then the engine's own default.
 
 Fake engine (`tests/fake_engine.py`) — a real server on a real port that answers
 `/health`, `/v1/models` and `/metrics` over HTTP, with the loading window and
-the foreign-model refusal modeled exactly. Suite: `npm test` (or `sh tests/*.sh`).
-Nothing in the suite touches the real engine, the real key store, `~/Library`
-or `~/.pi/agent/models.json`.
+the foreign-model refusal modeled exactly. Suite: `npm test` — a `tests/_*.sh`
+file is a sourced library, not a suite. Nothing in the suite touches the real
+engine, the real key store, `~/Library` or `~/.pi/agent/models.json`.
+
+`tests/tel-schema.sh` needs no port: `fixtures/` holds the recorded doors
+(`/health` ready and in pre-load failure, `/metrics`), and the validator
+resolves every spine field against them — or proves a field ABSENT by scanning
+the recordings for the keys that would replace it. Re-record by running
+`tests/fake_engine.py` on a free port and dumping the doors into `fixtures/`.
 
 ## Honest caveats
 

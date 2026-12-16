@@ -1,0 +1,9 @@
+{
+  "status": "healthy",
+  "loaded_model": "mlx-community/Demo-3B-Chat",
+  "model_ready": true,
+  "loaded_context_size": 1048576,
+  "configured_context_limit": 131072,
+  "effective_context_limit": 131072,
+  "apc_enabled": false
+}

@@ -1,0 +1,24 @@
+{
+  "status": "failed",
+  "loaded_model": null,
+  "model_ready": false,
+  "preload_failures": {
+    "text_generation": {
+      "model": "mlx-community/Demo-3B-Chat",
+      "label": "language model",
+      "error": "No MTP tensors found in fake-checkpoint"
+    }
+  },
+  "model_load_progress": {
+    "stage": "failed",
+    "stage_percent": null
+  },
+  "loaded_adapter": null,
+  "loaded_models": {},
+  "loaded_context_size": null,
+  "configured_context_limit": null,
+  "effective_context_limit": null,
+  "loaded_tool_parser": null,
+  "continuous_batching_enabled": false,
+  "apc_enabled": false
+}

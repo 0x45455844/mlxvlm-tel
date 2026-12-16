@@ -1,0 +1,30 @@
+{
+  "latest": {
+    "model": "mlx-community/Demo-3B-Chat",
+    "prompt_tokens": 1000,
+    "completion_tokens": 500,
+    "total_tokens": 1500,
+    "decode_tok_s": 42.5,
+    "prefill_tok_s": 180.0,
+    "ttft_s": 0.21,
+    "peak_memory_gb": 12.5,
+    "finish_reason": "stop"
+  },
+  "recent": [],
+  "summary": {
+    "uptime_s": 60.0,
+    "requests_started": 4,
+    "requests_completed": 3,
+    "requests_failed": 0,
+    "in_flight": 0,
+    "prompt_tokens_total": 4000,
+    "generated_tokens_total": 1600,
+    "avg_decode_tok_s": 42.5
+  },
+  "server": {
+    "loaded_model": "mlx-community/Demo-3B-Chat",
+    "model_ready": true,
+    "loaded_context_size": 1048576,
+    "effective_context_limit": 131072
+  }
+}
