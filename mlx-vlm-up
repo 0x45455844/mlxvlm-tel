@@ -102,8 +102,8 @@ def write_models_json(path: Path, model_id: str, port: int, key_reference: str,
                 models[0]["id"] = model_id
                 created.append(f"model id -> {model_id}")
             # contextWindow is the wrapper's field: keep the row pointing at
-            # what this launch declares (CTX or the default), so pi's
-            # compaction threshold never disagrees with the engine's cap
+            # the window the engine serves, so pi's compaction threshold never
+            # disagrees with the engine's cap
             if models[0].get("id") == model_id and models[0].get("contextWindow") != context_window:
                 models[0]["contextWindow"] = context_window
                 created.append(f"contextWindow -> {context_window}")
