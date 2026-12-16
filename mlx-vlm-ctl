@@ -16,8 +16,8 @@ PORT defaults to $PORT, then 8300. State is under ~/Library/Logs/mlxvlm/ and
 ~/Library/Application Support/MlxVlm/. CTX (alias MAX_CONTEXT, e.g. 500k)
 caps the engine with --max-kv-size; the KV_* dials (KV_BITS & friends) pass
 through to the engine's KV-quant flags. Launch-affecting knobs that change
-while a server runs (CTX, KV_*, MTP, DRAFT_BLOCK_SIZE) restart it — the
-splash-up shape.
+while a server runs (CTX, KV_*, MTP, DRAFT_BLOCK_SIZE) restart it — a
+running server never keeps a knob the ask has changed.
 """
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ def cmd_up(port: int) -> int:
                 return 0
         elif ctx is not None:
             # no launch record (a hand-launched server): the context limit
-            # IS visible live, so it still gets the splash-up check
+            # IS visible live, so the requested limit is still checked against it
             live = lib.effective_context(host, port)
             if live is not None and live != ctx:
                 print(f"mlx-vlm-ctl: live context is {live}, requested {ctx}; restarting server")

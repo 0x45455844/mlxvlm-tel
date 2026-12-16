@@ -133,7 +133,7 @@ def parse_size(raw: str, label: str = "CTX") -> int:
 def ctx_tokens():
     """CTX (alias MAX_CONTEXT, env wins over tune.local) as raw tokens.
     None when unset; ValueError on garbage. This is the engine's
-    --max-kv-size cap — the shape splash-up gives CTX. The env tier is
+    --max-kv-size cap. The env tier is
     checked across both names before the file tier, so an exported alias
     beats a file line under either spelling."""
     tune = read_tune()

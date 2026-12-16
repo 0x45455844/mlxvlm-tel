@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/launcher.sh — mlx-vlm-up: models.json discipline + exec-pi behavior.
 #
-# The contract (mirrors splash-up):
+# The contract:
 #   - `up`-style engine check BEFORE any models.json write
 #   - writes the entry only when bootstrap is needed: one row, only the `id`
 #     is ever re-pointed, sampling stays hand-authored, apiKey is a REFERENCE

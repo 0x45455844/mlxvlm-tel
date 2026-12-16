@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/ctx.sh — CTX (alias MAX_CONTEXT) is the splash-up-shaped context knob:
+# tests/ctx.sh — CTX (alias MAX_CONTEXT) is this repo's context knob:
 # it caps the engine with --max-kv-size, sets the pi row's contextWindow, and
 # restarts a live server running at another limit.
 
@@ -38,7 +38,7 @@ live=$(eff_ctx)
 out2=$(CTX=500k "$CTR" --port "$port" up 2>&1)
 printf '%s\n' "$out2" | grep -q "already up" && ok "same-limit up is a no-op" || bad "same-limit up is a no-op"
 
-# --- up at ANOTHER limit restarts the server (the splash-up rule)
+# --- up at ANOTHER limit restarts the server (a limit change is a restart, never a silent mismatch)
 pid1=$(cat "$logdir/serve-$port.pid")
 out3=$(CTX=1m "$CTR" --port "$port" up 2>&1)
 rc=$?

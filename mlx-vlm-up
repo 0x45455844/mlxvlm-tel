@@ -8,7 +8,7 @@
     -h / --help             usage summary and NOTHING else — no key, no
                             models.json write, no server verb
 
-The pi provider entry is the repo's own sibling convention (like splash-up):
+The pi provider entry is this repo's own discipline:
 one row, only its `id` is ever rewritten, sampling stays hand-authored, and the
 key is a REFERENCE — `!<repo>/mlx-vlm-ctl key --show <port>` — never a copy.
 
@@ -197,7 +197,7 @@ def main() -> int:
         print(f"  {line}")
     if rc != 0:
         # the port serves a different model (a launch that names a model must
-        # switch engines) — take over, like splash-up does on a context switch
+        # switch engines) — restart onto the model the ask names
         rc, out = run_ctl(port, "restart")
         for line in out.splitlines():
             print(f"  {line}")
