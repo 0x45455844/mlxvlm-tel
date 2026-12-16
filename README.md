@@ -69,7 +69,7 @@ mlx-vlm-tel --prometheus  # raw /metrics
 | `PORT` / `MLX_VLM_PORT` | 8300 | server port |
 | `HOST` | 127.0.0.1 | bind address |
 | `MODEL_LIST` | `<repo>/models.list` | per-box menu (gitignored); one `owner/repo[:variant] \| label [\| ctx]` per line |
-| `TUNE_FILE` | `<repo>/tune.local` | per-box values, read after env (file wins) |
+| `TUNE_FILE` | `<repo>/tune.local` | per-box values, read after env (a non-empty export wins) |
 | `MTP` | 1 | `0` → no draft flags; unset/`1` → `--draft-model $MODEL --draft-kind mtp --draft-block-size $DRAFT_BLOCK_SIZE` (bundled extraction from the same checkpoint) |
 | `APC` | 1 | `0` → no prefix caching; unset/`1` → `APC_ENABLED=1` (the engine's prefix-cache flag) |
 | `DRAFT_BLOCK_SIZE` | 3 | draft block |

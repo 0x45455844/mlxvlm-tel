@@ -108,10 +108,12 @@ def read_tune() -> dict:
 
 
 def tune_get(name) -> str:
-    tune = read_tune()
-    if name in tune:
-        return tune[name]
-    return os.environ.get(name, "")
+    """The ladder: a non-empty export is this run's ask and beats the
+    tune.local line; the file fills in what nothing asked."""
+    env = os.environ.get(name, "")
+    if env:
+        return env
+    return read_tune().get(name, "")
 
 
 def parse_size(raw: str, label: str = "CTX") -> int:
@@ -129,10 +131,14 @@ def parse_size(raw: str, label: str = "CTX") -> int:
 
 
 def ctx_tokens():
-    """CTX (alias MAX_CONTEXT, tune.local wins over env) as raw tokens.
+    """CTX (alias MAX_CONTEXT, env wins over tune.local) as raw tokens.
     None when unset; ValueError on garbage. This is the engine's
-    --max-kv-size cap — the shape splash-up gives CTX."""
-    raw = (tune_get("CTX") or tune_get("MAX_CONTEXT") or "").strip()
+    --max-kv-size cap — the shape splash-up gives CTX. The env tier is
+    checked across both names before the file tier, so an exported alias
+    beats a file line under either spelling."""
+    tune = read_tune()
+    raw = (os.environ.get("CTX") or os.environ.get("MAX_CONTEXT")
+           or tune.get("CTX") or tune.get("MAX_CONTEXT") or "").strip()
     if not raw:
         return None
     return parse_size(raw)

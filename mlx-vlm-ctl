@@ -10,7 +10,7 @@
     mlx-vlm-ctl key     [PORT]   print the per-port key (generates it if new)
     mlx-vlm-ctl key --show [PORT]  print the key WITHOUT generating (exit 1 if absent)
     mlx-vlm-ctl key --list       census the per-port key store
-    mlx-vlm-ctl tuning           env + tune.local in effect (tune.local wins)
+    mlx-vlm-ctl tuning           env + tune.local in effect (env wins)
 
 PORT defaults to $PORT, then 8300. State is under ~/Library/Logs/mlxvlm/ and
 ~/Library/Application Support/MlxVlm/. CTX (alias MAX_CONTEXT, e.g. 500k)
@@ -241,9 +241,10 @@ def cmd_tuning() -> int:
              "CTX", "STOP_GRACE", "WAIT_TIMEOUT"] + [n for n, _ in lib.KV_KNOBS]
     seen = set()
     for name in names:
-        value = tune.get(name) or os.environ.get(name, "")
+        env = os.environ.get(name, "")
+        value = env or tune.get(name, "")
         if value:
-            source = "tune.local" if name in tune else "env"
+            source = "env" if env else "tune.local"
             print(f"{name}={value}  # {source}")
             seen.add(name)
     for name, value in tune.items():
@@ -273,7 +274,11 @@ def main() -> int:
     sub.add_parser("tuning")
     args = parser.parse_args()
 
-    port = args.opt_port or getattr(args, "port", None) or lib.port_of(os.environ.get("PORT") or os.environ.get("MLX_VLM_PORT"))
+    # The env port is this run's strongest ask — it beats even a typed
+    # --port; the file tier has no port knob, the default answers last.
+    _env_port = os.environ.get("PORT") or os.environ.get("MLX_VLM_PORT") or ""
+    port = (lib.port_of(_env_port) if _env_port
+            else args.opt_port or getattr(args, "port", None) or lib.port_of(None))
 
     if args.cmd == "up":
         return cmd_up(port)

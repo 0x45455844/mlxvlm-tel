@@ -50,10 +50,10 @@ pid2=$(cat "$logdir/serve-$port.pid" 2>/dev/null)
 live=$(eff_ctx)
 [ "$live" = "1048576" ] && ok "new limit is live" || bad "new limit is live (got ${live:-?})"
 
-# --- MAX_CONTEXT is the alias; tune.local beats the environment
+# --- MAX_CONTEXT is the alias; the environment beats tune.local
 printf 'CTX=262144\n' > "$scratch/tune.local"
 out4=$(MAX_CONTEXT=999 "$CTR" --port "$port" up 2>&1)
-printf '%s\n' "$out4" | grep -q "max-kv-size 262144" && ok "tune.local CTX wins over env MAX_CONTEXT" || bad "tune.local CTX wins over env MAX_CONTEXT"
+printf '%s\n' "$out4" | grep -q "max-kv-size 999" && ok "env MAX_CONTEXT wins over tune.local CTX" || bad "env MAX_CONTEXT wins over tune.local CTX: $out4"
 : > "$scratch/tune.local"
 "$CTR" --port "$port" stop >/dev/null 2>&1
 out5=$(MAX_CONTEXT=128K "$CTR" --port "$port" up 2>&1)

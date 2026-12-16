@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/tuning.sh — tuning values read: env + tune.local (file wins).
+# tests/tuning.sh — tuning values read: env + tune.local (env wins).
 
 set -u
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -12,12 +12,12 @@ bad() { echo "  FAIL $*" >&2; fails=$((fails+1)); }
 
 CTR="$repo/mlx-vlm-ctl"
 
-# --- tune.local wins over the environment
+# --- the environment wins over tune.local
 printf 'MTP=1\nDRAFT_BLOCK_SIZE=5\n' > "$scratch/tune.local"
 out=$(MTP=0 DRAFT_BLOCK_SIZE=2 "$CTR" tuning)
 printf '%s\n' "$out"
-printf '%s\n' "$out" | grep -q "MTP=1  # tune.local" && ok "tune.local wins over env (MTP)" || bad "tune.local wins over env (MTP)"
-printf '%s\n' "$out" | grep -q "DRAFT_BLOCK_SIZE=5  # tune.local" && ok "tune.local wins over env (block size)" || bad "tune.local wins over env (block size)"
+printf '%s\n' "$out" | grep -q "MTP=0  # env" && ok "env wins over tune.local (MTP)" || bad "env wins over tune.local (MTP)"
+printf '%s\n' "$out" | grep -q "DRAFT_BLOCK_SIZE=2  # env" && ok "env wins over tune.local (block size)" || bad "env wins over tune.local (block size)"
 
 # --- env-only values print as env (file empty/absent)
 : > "$scratch/tune.local"

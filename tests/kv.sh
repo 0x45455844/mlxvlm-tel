@@ -51,10 +51,10 @@ out3=$(KV_BITS=4.5 "$CTR" --port "$port" up 2>&1)
 printf '%s\n' "$out3" | grep -q "launch knobs changed (QUANTIZED_KV_START)" && ok "a dropped dial is announced by name" || bad "a dropped dial is announced by name"
 tail -1 "$ARGLOG" | grep -q -- "--quantized-kv-start" && bad "dropped dial still passed" || ok "dropped dial not passed"
 
-# --- tune.local feeds the dials (file wins over env)
+# --- tune.local feeds the dials (env wins over the file)
 printf 'KV_BITS=8\n' > "$scratch/tune.local"
 out4=$(KV_BITS=2 "$CTR" --port "$port" up 2>&1)
-tail -1 "$ARGLOG" | grep -q -- "--kv-bits 8" && ok "tune.local KV_BITS wins" || bad "tune.local KV_BITS wins"
+tail -1 "$ARGLOG" | grep -q -- "--kv-bits 2" && ok "env KV_BITS wins over the file" || bad "env KV_BITS wins over the file"
 : > "$scratch/tune.local"
 
 # --- CTX and KV together: both land in one launch
