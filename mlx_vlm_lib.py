@@ -114,25 +114,35 @@ def tune_get(name) -> str:
     return os.environ.get(name, "")
 
 
+def parse_size(raw: str, label: str = "CTX") -> int:
+    """A context size in the engine's dialect: '500k'/'128K' -> *1024,
+    '1M' -> *1048576, bare number = tokens. ValueError on garbage or <= 0."""
+    raw = raw.strip()
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([kKmM])?", raw)
+    if not m:
+        raise ValueError(f"{label} is not a size: {raw!r} (try 128K, 500k, 1M, or raw tokens)")
+    mult = {"k": 1024, "m": 1024 * 1024}[m.group(2).lower()] if m.group(2) else 1
+    value = int(float(m.group(1)) * mult)
+    if value <= 0:
+        raise ValueError(f"{label} must be positive: {raw!r}")
+    return value
+
+
 def ctx_tokens():
-    """CTX (alias MAX_CONTEXT, tune.local wins over env) as raw tokens:
-    '500k'/'128K' -> *1024, '1M' -> *1048576, bare number = tokens.
+    """CTX (alias MAX_CONTEXT, tune.local wins over env) as raw tokens.
     None when unset; ValueError on garbage. This is the engine's
     --max-kv-size cap — the shape splash-up gives CTX."""
     raw = (tune_get("CTX") or tune_get("MAX_CONTEXT") or "").strip()
     if not raw:
         return None
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([kKmM])?", raw)
-    if not m:
-        raise ValueError(f"CTX is not a size: {raw!r} (try 128K, 500k, 1M, or raw tokens)")
-    mult = {"k": 1024, "m": 1024 * 1024}[m.group(2).lower()] if m.group(2) else 1
-    value = int(float(m.group(1)) * mult)
-    if value <= 0:
-        raise ValueError(f"CTX must be positive: {raw!r}")
-    return value
+    return parse_size(raw)
 
 
-def read_models_list() -> list:
+def menu_entries() -> list:
+    """models.list (gitignored, per box): `entry | label [| ctx]` per line,
+    blank lines and # comments skipped. The optional third column is the
+    box's per-model context table: the window this entry is served at, in the
+    engine's dialect (192K, 1m). A two-column entry declares no ctx."""
     out = []
     if not MODEL_LIST.exists():
         return out
@@ -140,10 +150,16 @@ def read_models_list() -> list:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        entry = line.split("|", 1)[0].strip()
-        if entry:
-            out.append(entry)
+        parts = [part.strip() for part in line.split("|")]
+        if not parts[0]:
+            continue
+        out.append((parts[0], parts[1] if len(parts) > 1 else "",
+                    parts[2] if len(parts) > 2 else ""))
     return out
+
+
+def read_models_list() -> list:
+    return [entry for entry, _label, _ctx in menu_entries()]
 
 
 def lock_file(port):
@@ -197,6 +213,29 @@ def model_resolve(port):
     if menu:
         return menu[0], "models.list"
     return STOCK_MODEL, "stock"
+
+
+def model_ctx(model: str) -> str:
+    """The ctx column of the models.list entry naming `model` (exact match on
+    the entry column), '' when the model is not in the menu or its entry
+    declares no ctx."""
+    for entry, _label, ctx in menu_entries():
+        if entry == model:
+            return ctx
+    return ""
+
+
+def resolved_context(model: str):
+    """The context window to REQUEST for `model`: explicit CTX wins, then the
+    models.list ctx column (the box's per-model table), then nothing — the
+    engine's own default. Returns an int or None; ValueError on garbage."""
+    ctx = ctx_tokens()
+    if ctx:
+        return ctx
+    column = model_ctx(model)
+    if column:
+        return parse_size(column, "models.list ctx")
+    return None
 
 
 def api_key(port, mint=True) -> str:

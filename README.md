@@ -1,4 +1,4 @@
-<!-- budget: ≤ 160 lines / 8 KB — read whole by whoever adopts this on a box. At 132 / 7.2 KB → ok.
+<!-- budget: ≤ 160 lines / 8 KB — read whole by whoever adopts this on a box. At 135 / 7.4 KB → ok.
      Check: ~/.pi/scripts/doc-budget -->
 
 # mlxvlm-tel
@@ -68,13 +68,13 @@ mlx-vlm-tel --prometheus  # raw /metrics
 | `MODEL_DIR` | — | absolute directory of local weights to serve instead of the Hub copy |
 | `PORT` / `MLX_VLM_PORT` | 8300 | server port |
 | `HOST` | 127.0.0.1 | bind address |
-| `MODEL_LIST` | `<repo>/models.list` | per-box menu (gitignored); one `owner/repo[:variant] \| label` per line |
+| `MODEL_LIST` | `<repo>/models.list` | per-box menu (gitignored); one `owner/repo[:variant] \| label [\| ctx]` per line |
 | `TUNE_FILE` | `<repo>/tune.local` | per-box values, read after env (file wins) |
 | `MTP` | 1 | `0` → no draft flags; unset/`1` → `--draft-model $MODEL --draft-kind mtp --draft-block-size $DRAFT_BLOCK_SIZE` (bundled extraction from the same checkpoint) |
 | `APC` | 1 | `0` → no prefix caching; unset/`1` → `APC_ENABLED=1` (the engine's prefix-cache flag) |
 | `DRAFT_BLOCK_SIZE` | 3 | draft block |
 | `KV_BITS` & friends | none | KV-quant dials (`KV_BITS`, `KV_KEY_BITS`, `KV_VALUE_BITS`, `KV_KEY_SCHEME`, `KV_VALUE_SCHEME`, `KV_QUANT_SCHEME`, `KV_GROUP_SIZE`, `QUANTIZED_KV_START`) → engine flags, passed untouched. The engine defaults to NO KV quantization (full-precision cache); integer `KV_BITS` → uniform, fractional (e.g. `3.5`) → TurboQuant. A dial changed while the server runs restarts it |
-| `CTX` / `MAX_CONTEXT` | — | context cap, e.g. `500k` (`k`/`m` suffix or raw tokens): the engine's `--max-kv-size` AND the pi row's `contextWindow`; a live server at another limit is restarted |
+| `CTX` / `MAX_CONTEXT` | — | context cap, e.g. `500k` (`k`/`m` suffix or raw tokens): the engine's `--max-kv-size`. Unset, the answering `models.list` entry's `ctx` column, else the engine's own default; a live server at another limit is restarted |
 | `STOP_GRACE` | 20 | seconds of SIGTERM before KILL |
 | `WAIT_TIMEOUT` | 900 | seconds `up` waits for the model to answer |
 | `MLX_VLM_CMD` | `mlx_vlm.server` | engine launch override (tests only) |
@@ -98,11 +98,14 @@ case. Use `restart` for that — the only safe way to switch models.
 ## Model menu (`models.list`, gitignored)
 
 ```
-# owner/repo[:variant] | label
-mlx-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-OptiQ-4bit | Lightning 30B-A3B (MTP head)
+# owner/repo[:variant] | label [| ctx]
+mlx-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-OptiQ-4bit | Lightning 30B-A3B (MTP head) | 1024K
 ```
 
-First entry is the default. Anything else may be pasted under `MODEL=`.
+First entry is the default. Anything else may be pasted under `MODEL=`. The
+optional `ctx` column is this box's per-model context table — the window served
+at, in the engine's dialect (`192K`, `1m`). Precedence: `CTX`, then this
+column, then the engine's own default.
 
 ## Tests
 
@@ -125,8 +128,8 @@ or `~/.pi/agent/models.json`.
   the OptiQ-4bit ships it at `optiq/mtp.safetensors`, which is NOT that layout —
   so whether the drafter actually loads is the first run's question, not
   assumed. The honest fallback is `MTP=0`.
-- The checkpoint advertises 1M context. The wrapper writes `contextWindow: 1048576`
-  into the pi row by default (the engine's window); `CTX=500k` caps the engine
-  with `--max-kv-size` and points the pi row at it — the everyday answer to
-  KV-growth OOM on a big checkpoint.
+- The context request resolves down: `CTX`, then the `models.list` `ctx`
+  column, then the engine's own default. The row-write lands the window the
+  engine actually serves, so the compaction threshold never disagrees with the
+  engine's cap. `CTX=500k` is the everyday answer to KV-growth OOM.
 - Do not commit weights, API keys, or `tune.local`/`models.list`.

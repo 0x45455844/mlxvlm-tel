@@ -13,12 +13,17 @@ one row, only its `id` is ever rewritten, sampling stays hand-authored, and the
 key is a REFERENCE — `!<repo>/mlx-vlm-ctl key --show <port>` — never a copy.
 
 Config by environment: MODEL, MODEL_DIR, PORT, HOST, MTP, DRAFT_BLOCK_SIZE,
-CTX (alias MAX_CONTEXT, e.g. 500k — the engine's --max-kv-size cap AND the
-pi row's contextWindow), the KV-quant dials (KV_BITS, KV_KEY_BITS,
-KV_VALUE_BITS, KV_KEY_SCHEME, KV_VALUE_SCHEME, KV_QUANT_SCHEME,
-KV_GROUP_SIZE, QUANTIZED_KV_START — passed to the engine untouched; the
-engine defaults to NO KV quantization), PI_PROVIDER_NAME, PI_CMD (tests),
-TUNE_FILE, MODEL_LIST. Launch knobs that change while a server runs restart it.
+CTX (alias MAX_CONTEXT, e.g. 500k — the engine's --max-kv-size cap; unset,
+the answering models.list entry's ctx column, else the engine's own default),
+the KV-quant dials (KV_BITS, KV_KEY_BITS, KV_VALUE_BITS, KV_KEY_SCHEME,
+KV_VALUE_SCHEME, KV_QUANT_SCHEME, KV_GROUP_SIZE, QUANTIZED_KV_START — passed
+to the engine untouched; the engine defaults to NO KV quantization),
+PI_PROVIDER_NAME, PI_CMD (tests), TUNE_FILE, MODEL_LIST. Launch knobs that
+change while a server runs restart it.
+
+The row-write lands the window the engine actually serves (/health's
+effective_context_limit) into pi's models.json contextWindow — the compaction
+threshold never disagrees with the engine's cap.
 """
 from __future__ import annotations
 
@@ -166,13 +171,10 @@ def main() -> int:
         return 1
     key_reference = f"!{REPO_DIR}/mlx-vlm-ctl key --show {port}"
 
-    # 2. resolve the model and keep the first models.json row pointed at it
-    try:
-        ctx = lib.ctx_tokens()
-    except ValueError as e:
-        print(f"mlx-vlm-up: {e}", file=sys.stderr)
-        return 1
-    context_window = ctx or int(os.environ.get("CONTEXT_WINDOW", "1048576"))
+    # 2. resolve the model; validate the requested window here (a garbage CTX
+    # or ctx column fails before any launch) — the ROW lands the window the
+    # engine actually serves, after it is up: the engine answers it, the row
+    # follows
     expected, source = lib.model_resolve(port)
     model_dir = os.environ.get("MODEL_DIR")
     if model_dir:
@@ -180,15 +182,14 @@ def main() -> int:
             print(f"mlx-vlm-up: MODEL_DIR is not a directory: {model_dir}", file=sys.stderr)
             return 1
         expected, source = model_dir, "MODEL_DIR"
+    try:
+        lib.resolved_context(expected)
+    except ValueError as e:
+        print(f"mlx-vlm-up: {e}", file=sys.stderr)
+        return 1
 
     provider_name = os.environ.get("PI_PROVIDER_NAME", PROVIDER_DEFAULT)
     models_json = models_json_path()
-    created = write_models_json(models_json, expected, port, key_reference,
-                                provider_name, context_window)
-    if created == ["untouched"]:
-        print(f"models.json: untouched (:{port} already declared)")
-    elif created:
-        print(f"models.json: {', '.join(created)} for :{port}")
 
     # 3. make sure the server is up and serves the expected model
     rc, out = run_ctl(port, "up")
@@ -203,7 +204,23 @@ def main() -> int:
         if rc != 0:
             return rc
 
-    # 4. print the pi line; exec pi only when args were given
+    # 4. the row-write: the engine has answered the window it really serves —
+    # land it in pi's models.json so the compaction threshold never disagrees
+    # with the engine's cap. No readable window is a loud note, never a launch
+    # failure.
+    served_window = lib.effective_context(lib.host_of(), port)
+    if served_window is None:
+        print("mlx-vlm-up: models.json: /health carries no effective_context_limit"
+              " — row untouched", file=sys.stderr)
+    else:
+        created = write_models_json(models_json, expected, port, key_reference,
+                                    provider_name, served_window)
+        if created == ["untouched"]:
+            print(f"models.json: untouched (:{port} already declared)")
+        elif created:
+            print(f"models.json: {', '.join(created)} for :{port}")
+
+    # 5. print the pi line; exec pi only when args were given
     pi_cmd = os.environ.get("PI_CMD", "pi")
     base_url = f"http://127.0.0.1:{port}/v1"
     print(f"engine verified: {expected} on {base_url}")

@@ -81,10 +81,11 @@ PY
 live=$(eff_ctx)
 [ "$live" = "512000" ] && ok "engine capped through mlx-vlm-up" || bad "engine capped through mlx-vlm-up (got ${live:-?})"
 
-# --- relaunch WITHOUT CTX puts the row back on the default window
+# --- relaunch WITHOUT CTX and without a ctx column: the request is the
+# engine's own default, and the row lands the window it really serves
 "$CTR" --port "$port" stop >/dev/null 2>&1
 "$UP" --port "$port" >/dev/null 2>&1
-python3 - "$JSON" <<'PY' && ok "no CTX restores the default window" || bad "no CTX restores the default window"
+python3 - "$JSON" <<'PY' && ok "no CTX: the row lands the served window" || bad "no CTX: the row lands the served window"
 import json, sys
 data = json.load(open(sys.argv[1]))
 row = data["providers"]["MlxVlm"]["models"][0]
@@ -120,6 +121,41 @@ out12=$(CTX=2m "$CTR" --port "$port" up 2>&1)
 printf '%s\n' "$out12" | grep -q "already up" && ok "clamped CTX: second up is a no-op" || bad "clamped CTX: second up is a no-op"
 pid2=$(cat "$logdir/serve-$port.pid" 2>/dev/null)
 [ -n "$pid2" ] && [ "$pid1" = "$pid2" ] && ok "clamped CTX: same pid" || bad "clamped CTX: same pid"
+
+# --- the models.list ctx column is the per-model default: with no CTX the
+# request comes from the column, and the row lands the window it serves
+"$CTR" --port "$port" stop >/dev/null 2>&1
+rm -f "$runtime/serve-$port.lock"
+printf 'ctx-model | Test model | 192K\n' > "$MODEL_LIST"
+"$UP" --port "$port" >/dev/null 2>&1
+python3 - "$JSON" <<'PY' && ok "ctx column: the no-CTX request comes from the column" || bad "ctx column: the no-CTX request comes from the column"
+import json, sys
+data = json.load(open(sys.argv[1]))
+row = data["providers"]["MlxVlm"]["models"][0]
+assert row["id"] == "ctx-model", row
+assert row["contextWindow"] == 196608, row
+PY
+
+# --- a garbage ctx column is refused, not guessed
+"$CTR" --port "$port" stop >/dev/null 2>&1
+rm -f "$runtime/serve-$port.lock"
+printf 'ctx-model | Test model | banana\n' > "$MODEL_LIST"
+out=$("$UP" --port "$port" 2>&1)
+rc=$?
+[ "$rc" -ne 0 ] && ok "garbage ctx column exits non-zero" || bad "garbage ctx column exits non-zero"
+printf '%s\n' "$out" | grep -q "not a size" && ok "garbage ctx column says why" || bad "garbage ctx column says why"
+
+# --- CTX above the engine's native: the engine clamps the request, and the row
+# lands the window it REALLY serves — not the request
+"$CTR" --port "$port" stop >/dev/null 2>&1
+rm -f "$runtime/serve-$port.lock" "$MODEL_LIST"
+CTX=2m "$UP" --port "$port" >/dev/null 2>&1
+python3 - "$JSON" <<'PY' && ok "clamp: the row lands the served window, not the request" || bad "clamp: the row lands the served window, not the request"
+import json, sys
+data = json.load(open(sys.argv[1]))
+row = data["providers"]["MlxVlm"]["models"][0]
+assert row["contextWindow"] == 1048576, row
+PY
 
 echo "== ctx: $((fails)) failures"
 [ "$fails" -eq 0 ] && echo PASS || exit 1

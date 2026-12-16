@@ -48,7 +48,7 @@ def cmd_up(port: int) -> int:
 
     print(f"model: {expected} ({source})")
     try:
-        ctx = lib.ctx_tokens()
+        ctx = lib.resolved_context(expected)
     except ValueError as e:
         print(f"mlx-vlm-ctl: {e}", file=sys.stderr)
         return 1
@@ -139,7 +139,7 @@ def cmd_model(port: int) -> int:
     print(f"{expected} ({source})")
     print(f"draft: {'mtp block ' + draft if mtp else 'none'}")
     try:
-        ctx = lib.ctx_tokens()
+        ctx = lib.resolved_context(expected)
     except ValueError:
         ctx = None
     print(f"context: {ctx or 'engine default (no --max-kv-size)'}")
@@ -176,7 +176,7 @@ def cmd_status(port: int) -> int:
         print("serving: ? (not answering)")
     print(f"draft:  {'mtp (block ' + (lib.tune_get('DRAFT_BLOCK_SIZE') or '3') + ')' if mtp else 'none'}")
     try:
-        ctx = lib.ctx_tokens()
+        ctx = lib.resolved_context(expected)
     except ValueError:
         ctx = None
     if ctx:
