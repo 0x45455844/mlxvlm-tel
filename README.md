@@ -24,11 +24,12 @@ Python 3.10+ (this box has 3.9 via CLT — check before the first real run), mlx
 pip install -U mlx-vlm  # or the exact rev the target box runs
 ```
 
-Then `./setup.sh`: it symlinks the trio into `$PIBAR_CTL` (default
-`~/.local/bin`) with `ln -sfn` and prints the next step. Idempotent —
-re-run after a `git pull`. Links, not copies: the scripts resolve their own
-directory (`Path(__file__).resolve().parent`) for `mlx_vlm_lib.py`,
-`tune.local`, and the `mlx-vlm-exec` shim — a copy would orphan all three.
+Then `./setup.sh`: it symlinks every shipped script (the trio plus
+`mlx-vlm-exec`) into `$PIBAR_CTL` (default `~/.local/bin`) with `ln -sfn`
+and prints the next step. Idempotent — re-run after a `git pull`. Links,
+not copies: the scripts resolve their own directory
+(`Path(__file__).resolve().parent`) for `mlx_vlm_lib.py`, `tune.local`,
+and the `mlx-vlm-exec` shim — a copy would orphan all three.
 
 The scripts are executable and self-contained. State is entirely per-user:
 
