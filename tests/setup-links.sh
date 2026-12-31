@@ -1,7 +1,7 @@
 #!/bin/sh
-# tests/setup-links.sh — setup.sh links the trio FROM the repo INTO
-# $PIBAR_CTL (default ~/.local/bin), as symlinks pointing into the repo,
-# and a re-run replaces them instead of failing.
+# tests/setup-links.sh — setup.sh links every shipped script FROM the repo
+# INTO $PIBAR_CTL (default ~/.local/bin), as symlinks pointing into the
+# repo, and a re-run replaces them instead of failing.
 #
 # Why links, not copies: the scripts resolve their own directory
 # (Path(__file__).resolve().parent) for mlx_vlm_lib.py, tune.local, and the
@@ -35,7 +35,7 @@ esac
 EOF
 chmod +x "$box/bin/"*
 
-scripts="mlx-vlm-up mlx-vlm-ctl mlx-vlm-tel"
+scripts="mlx-vlm-up mlx-vlm-ctl mlx-vlm-tel mlx-vlm-exec"
 
 check_links() {
     # $1 = the directory the links must land in

@@ -1,5 +1,5 @@
 #!/bin/sh
-# setup.sh — link the mlxvlm-tel trio into $PIBAR_CTL (default
+# setup.sh — link the mlxvlm-tel scripts into $PIBAR_CTL (default
 # ~/.local/bin) on an Apple silicon Mac, then print the next step.
 #
 # Link-only: the engine is never installed by this repo. It is pip
@@ -30,7 +30,7 @@ bin_dir="${PIBAR_CTL:-$HOME/.local/bin}"
 # repo. `ln -sfn` replaces a stale link (or a stray copy) instead of failing
 # on it, so a re-run is a plain update.
 mkdir -p "$bin_dir"
-for script in mlx-vlm-up mlx-vlm-ctl mlx-vlm-tel; do
+for script in mlx-vlm-up mlx-vlm-ctl mlx-vlm-tel mlx-vlm-exec; do
     [ -f "$here/$script" ] || die "missing $here/$script"
     chmod +x "$here/$script"
     ln -sfn "$here/$script" "$bin_dir/$script"
