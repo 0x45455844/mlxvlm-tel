@@ -76,7 +76,7 @@ python3 tel_schema.py     # the spine: which fields this engine answers, which i
 | `CTX` / `MAX_CONTEXT` | — | context cap, e.g. `500k` (`k`/`m` suffix or raw tokens): the engine's `--max-kv-size`. Unset, the answering `models.list` entry's `ctx` column, else the engine's own default; a live server at another limit is restarted |
 | `STOP_GRACE` | 20 | seconds of SIGTERM before KILL |
 | `WAIT_TIMEOUT` | 900 | seconds `up` waits for the model to answer |
-| `MLX_VLM_CMD` | `mlx_vlm.server` | engine launch override (tests only) |
+| `MLX_VLM_CMD` | `mlx-vlm-exec` (the repo's shim, run by the repo venv's python when present) | engine launch override — tests only, a fake launcher |
 | `PI_PROVIDER_NAME` | `MlxVlm` | pi provider entry name |
 | `PI_CMD` | `pi` | pi executable (tests only) |
 
