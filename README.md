@@ -1,4 +1,4 @@
-<!-- budget: ≤ 160 lines / 8 KB — read whole by whoever adopts this on a box. At 142 / 7.9 KB → ok.
+<!-- budget: ≤ 160 lines / 8 KB — read whole by whoever adopts this on a box. At 140 / 7.9 KB → ok.
      Check: ~/.pi/scripts/doc-budget -->
 
 # mlxvlm-tel
@@ -24,13 +24,11 @@ Python 3.10+ (this box has 3.9 via CLT — check before the first real run), mlx
 pip install -U mlx-vlm  # or the exact rev the target box runs
 ```
 
-**Engine launcher:** the wrapper invokes `mlx-vlm-exec` (in this repo), which
-defaults `strict=False` before the real `mlx_vlm.server` starts — text-only
-checkpoints ship no vision weights and strict=True dies at load with
-"Missing N parameters: vision_tower...". The CLI never exposes this flag
-(issue #1958); the shim carries the workaround. Tests override with
-`MLX_VLM_CMD` (a fake launcher) — do not point it at the real engine from
-tests.
+Then `./setup.sh`: it symlinks the trio into `$PIBAR_CTL` (default
+`~/.local/bin`) with `ln -sfn` and prints the next step. Idempotent —
+re-run after a `git pull`. Links, not copies: the scripts resolve their own
+directory (`Path(__file__).resolve().parent`) for `mlx_vlm_lib.py`,
+`tune.local`, and the `mlx-vlm-exec` shim — a copy would orphan all three.
 
 The scripts are executable and self-contained. State is entirely per-user:
 
