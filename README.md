@@ -1,6 +1,3 @@
-<!-- budget: ≤ 160 lines / 8 KB — read whole by whoever adopts this on a box. At 140 / 7.9 KB → ok.
-     Check: ~/.pi/scripts/doc-budget -->
-
 # mlxvlm-tel
 
 The mlx-vlm + pi toolchain for Apple silicon: the Neywa-Labs/mlx-vlm engine (the fork
@@ -14,9 +11,14 @@ checkpoint — do not plan around it as a VL model.
 
 **This wrapper is a thin shell layer over `mlx_vlm.server`. It never runs an
 engine by itself beyond what `up` does, and it never execs pi without arguments.
-Nothing here starts an engine against the real weights on this box without\dykzei's keystroke — real runs are the box owner's call.**
+Nothing here starts an engine against the real weights on this box without the owner's keystroke — real runs are the box owner's call.**
 
 ## Install
+
+```sh
+git clone https://github.com/0x45455844/mlxvlm-tel.git
+cd mlxvlm-tel
+```
 
 Python 3.10+ (this box has 3.9 via CLT — check before the first real run), mlx via pip:
 
@@ -126,7 +128,7 @@ the recordings for the keys that would replace it. Re-record by running
 - Text-only checkpoint — do not plan around it as a VL model.
 - Text-only loading needs `strict=False`, which the server CLI does not expose
   (issue #1958; see `mlx-vlm-exec` for the shim the wrapper defaults to). The
-  wrapper defaults MTP on; the first real run is dykzei's verification.
+  wrapper defaults MTP on; the first real run is the owner's verification.
 - MTP is on by default. Watch it in the serve log — `Loading speculative drafter`
   then `Drafter ready; speculative decoding enabled.` — and per-request in the
   response `timings` (`draft_kind`/`draft_rounds`/`draft_n`/`draft_n_accepted`).

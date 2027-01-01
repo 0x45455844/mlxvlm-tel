@@ -1,8 +1,8 @@
 {
   "name": "mlxvlm-tel",
   "version": "0.1.0",
-  "private": true,
-  "license": "UNLICENSED",
+  "private": false,
+  "license": "MIT",
   "description": "mlx-vlm + pi toolchain for Apple silicon: control script, launcher, dashboard, and fake-engine tests",
   "scripts": {
     "test": "ls tests/*.sh > /dev/null && for f in tests/[!_]*.sh; do sh \"$f\" || exit 1; done"
